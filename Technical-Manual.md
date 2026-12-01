@@ -143,7 +143,7 @@ set SIMWB_HOME=%TEMP%\simwb_runs
 | `simwb/project.py` | `Project` class: every operation (import, faces, BCs, mesh, solve, results). Shared by GUI, chat and MCP. Also project listing, creation in any folder, `open_project_folder`, `delete_project`. About 2,600 lines. |
 | `simwb/studies.py` | Study catalogue `STUDIES`: label, solver, face BC types, body params, settings (`P(...)` parameter objects with units, bounds, options, help), `FOAM_ADVANCED`, `OPTION_HELP`, validation helpers (`finite`). |
 | `simwb/gmsh_worker.py` | Runs in a subprocess (`run_gmsh_task`): STEP/STL import, domain build, tessellation, meshing (size fields, fin gaps, rotor disks, wake cylinders and rings), `PRESETS`, `cylinder_size_expr`. |
-| `simwb/cad_edit.py` | CAD edits (section 8.6): `FIELDS` (the operations and their parameters), `validate`, `describe`, `turn` (edits move with a turned model), `apply` (runs in the gmsh worker), `edge_records`. |
+| `simwb/cad_edit.py` | CAD edits (section 8.6, face patches 8.6a): `FIELDS` (the operations and their parameters), `validate`, `describe`, `turn` (edits move with a turned model), `apply` (runs in the gmsh worker), `edge_records`. |
 | `simwb/meshgeom.py`, `simwb/domain.py` | Mesh-from-STL path; automatic air volume shapes (box, C-shape, cylinder). |
 | `simwb/jobs.py` | `Job`, `JobManager`, `run_gmsh_task`: background jobs with progress, log, cancel; `JOBS.emit` broadcasts events to websocket clients. |
 | `simwb/results.py` | `ResultSet`: nodes, tets, fields, frames; `surface`, `slice`, `iso`, `clip`, `field_info`, `at(time_index)`. |
@@ -508,6 +508,36 @@ the frame of the 3D view. Bodies are referred to by name; edges by a selector (`
 - A smooth `loft` makes one spline per run between sharp corners (the trailing edge of an airfoil): one closed spline through
   a corner gave a surface the display mesher could not finish (minutes, then nothing).
 - `prepare` also writes `edges.json` (edges of the model's faces: type, middle, length, direction, faces) for `find_edges`.
+
+### 8.6a Face patches (`face_patch` in `simwb/cad_edit.py`, `simwb/qt/facepatch.py`)
+
+A face patch is a CAD edit: `{"op": "face_patch", "shape": "rectangle|circle|polygon", "at": [x, y, z], "normal": [..], ...}` (mm, model frame).
+It is stored with the other edits, so it is saved, replayed from the imported file at every build, removable, and turned with the model (`turn()` moves `at`, `center`, `points`,
+and turns `normal` and `u`). The face is chosen by a point on it (`at`) and its direction (`normal`, the sign does not matter), never by id. The shape is given in the plane of the
+face: rectangle (`center`, `size` [width, height], `u` = the direction of the width), circle (`center`, `radius_mm`), polygon (`points`). `name` and `body` are optional.
+
+How `op_face_patch` works: `_find_patch_face` finds the flat faces that have the point on them (`getClosestPoint` + `isInside`: the closest point of a trimmed face is on its untrimmed surface).
+A face is flat when `surface_is_flat` says so: type `Plane`, or a sampled surface whose normal does not turn and whose points stay on one plane. (A scaled body has BSpline faces that are flat; `faces.json` has `flat` for every face.)
+The shape is drawn in the face's plane. Rules, all with plain refusals that name the cause:
+- an earlier patch is never changed by a later one: the drawn shape is intersected (on copies) with the faces of every earlier patch, and an overlap is refused ("It overlaps Patch A", "It lies on Patch A");
+- the shape is cut with a copy of the face (`occ.intersect`: the clipping, exact for circles too); with bodies side by side in one plane the face that holds most of the shape takes it; an empty result, or a shape that covers the whole face, is refused;
+- a face another body lies against (a flat coplanar face of another volume that overlaps the pieces) is refused: "This face is shared by two bodies", with no advice to name a body;
+- then `occ.fragment(volume, pieces)` splits the body. The volume keeps its name (the registry of the module), loose faces are removed, the mesh stays conformal because the face is a real face of the volume.
+`apply(..., out=dict)` gives `out["patches"]` (name, faces with centre and area, whether the shape was clipped). A later `move`, `rotate` or `scale` of the body moves these records (a scaling changes the area by `|det S| |S^-T n|` and turns the normal by `S^-T`).
+
+In `gmsh_worker._prepare` the faces the edit made are found again after the geometry is rebuilt and marked (`face["patch"] = name`, `_mark_patches`: flat, same plane, middle inside the piece, no larger than it, so a patch
+that a symmetry plane has cut smaller is still found). `info["patches"]` keeps name, edit number, face ids, area, drawn area, clipped, found.
+
+Project: `patches()`, `add_patch`, `update_patch`, `rename_patch` (no rebuild: the name is changed in the edit, `faces.json`, the info and the condition signatures), `remove_patch`. They call `edit_geometry`.
+`_remap_after_geometry` keeps conditions: a face with a patch name goes to the face with the same name (or is lost when the patch is gone: a removed patch never gives its condition to the whole face),
+and a face that a patch split (`split_pieces`: the coplanar faces inside its box whose areas, patches included, add up to the old area) keeps its condition on the pieces that are not patches. Mesh sizing on faces follows the same rule.
+Tools: `add_face_patch`, `update_face_patch`, `remove_face_patch`, `list_face_patches` (the MCP server too). Control layer: the action `setup.patch` and the ids `setup.patch.*` and `outline.patch.*`.
+
+Window: `patchgeom.py` (the plane, the shapes, no Qt), `patchtool.py` (`PatchTool`: the mouse tool; `PatchView`: the preview; `PatchHandles`: the shared handles of `handles.py`), `facepatch.py` (`FacePatches`: the draft, the card, Apply and Cancel).
+The tool works from pixels and the camera (ray-plane intersection with the plane of the face), so it also runs without a window. The viewport gives it the press, move, release and keys before the camera.
+Notes: a patch much smaller than the cell size (`Project.patch_size_note`) is warned about when it is made and in the mesh estimate (`meshplan.evaluate` notes). The readiness messages "Add a support / Add a load", the viewport hint and the study explanations point to the tool.
+Limits: curved faces, a patch over two faces, a patch on a contact face or on the air volume, and a body that is changed by a `mirror` after the patch is drawn (its record is not moved).
+
 - Tools (`tools.py`, also on the MCP server): `edit_geometry {action, edit, number}` and `find_edges`. A flow study's body list
   is the air, so `Project.parts()` (from `geometry.info.source_bodies`) gives the names of the solids, listed in
   `summary_text()`. Route: `POST /api/projects/{pid}/geometry/edits` `{action, edit, number}` (returns the prepare job);

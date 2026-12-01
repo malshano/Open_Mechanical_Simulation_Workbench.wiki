@@ -2,18 +2,6 @@
 
 > **Note (0.4.0):** the browser front end (`simwb/web/`) was removed: the application is the desktop window (`simwb/qt/`, see `docs/QT_APP.md`). The server (`simwb/server.py`) is now only the API. Sections of this manual that describe the browser GUI (the front-end sections, JavaScript gotchas) are kept as history; the last version that had it is the tag `v0.4.0-beta.1`.
 
----
-title: Mechanical Simulation Workbench - Technical Manual
-audience: developers and LLM coding agents that change the software (users: read USER_MANUAL.md)
-product_version: 0.1.0
-document_version: 1
-language_stack: Python 3.10+ (FastAPI), JavaScript ES modules (three.js r170, no build step), gmsh, OpenFOAM v2606
-how_to_use_this_file_with_an_llm: >
-  Read sections 0-3 first (orientation, map, data flow). Then go to the recipe in section 12 that matches your
-  change. Every path is relative to the repository root. Function names are given so you can grep for them.
-  Section 14 lists mistakes that already happened once; read it before editing.
----
-
 # Mechanical Simulation Workbench - Technical Manual
 
 ## 0. Orientation
@@ -21,7 +9,7 @@ how_to_use_this_file_with_an_llm: >
 | Item | Value |
 |---|---|
 | Purpose | General Ansys-Workbench-like tool: import STEP/STL/OBJ -> tag faces -> mesh -> solve -> results, in a desktop window (Qt + VTK). Not tuned to any one example. |
-| Architecture | One Python process (FastAPI + uvicorn) serving a static single-page GUI and a REST + websocket API. Heavy work runs in background threads and subprocesses (gmsh, OpenFOAM, mpiexec). |
+| Architecture | One Python process (FastAPI + uvicorn) serving the REST and websocket API that the desktop window uses (the old browser GUI is removed). Heavy work runs in background threads and subprocesses (gmsh, OpenFOAM, mpiexec). |
 | Persistence | One folder per study with a `project.json` (plain JSON) plus mesh, case and result files. No database. |
 | Front end | `simwb/qt/` - the desktop application (Qt for Python and VTK). There is no browser version. (Old text kept below: `simwb/web/` no longer exists.) |
 | Front end, old | `simwb/web/` - `index.html`, `app.js` (UI state and panels), `viewer.js` (three.js scene), `style.css`. No bundler, no npm; `three.module.js` is vendored in `simwb/web/vendor/`. |
